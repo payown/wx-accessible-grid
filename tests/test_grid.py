@@ -148,3 +148,65 @@ def test_refresh_rows_updates_cells(app):
     assert grid.control.GetTextValue(1, 1) == "Edited"
     assert grid.control.GetTextValue(0, 1) == "Row 1"
     frame.Destroy()
+
+
+def _press(grid, keycode):
+    ev = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
+    ev.SetKeyCode(keycode)
+    grid._on_key_down(ev)
+
+
+def test_cell_cursor_down_is_column_locked(app):
+    """cell_cursor: Up/Down move by row but keep the column, and speak
+    "<row label>, <current-column value>" — not the whole row."""
+    frame = wx.Frame(None)
+    spoken = []
+    grid = AccessibleGrid(frame, _Model(5), label="Channels",
+                          announce=spoken.append, cell_cursor=True)
+    _press(grid, wx.WXK_RIGHT)          # into the "name" column (index 1)
+    assert spoken[-1] == "Row 1, Name"   # Left/Right: value, column
+    _press(grid, wx.WXK_DOWN)           # next row, SAME column
+    assert grid.focused_row() == 1
+    assert grid.current_cell() == (1, 1)  # column unchanged (locked)
+    assert spoken[-1] == "2, Row 2"       # Up/Down: row label, cell value
+    frame.Destroy()
+
+
+def test_cell_cursor_row_header_column_speaks_label_only(app):
+    """On the row-header column, Down says just the row label (no duplication)."""
+    frame = wx.Frame(None)
+    spoken = []
+    grid = AccessibleGrid(frame, _Model(5), label="Channels",
+                          announce=spoken.append, cell_cursor=True)
+    _press(grid, wx.WXK_DOWN)  # still on the "num" (row-header) column
+    assert spoken[-1] == "2"
+    frame.Destroy()
+
+
+def test_cell_cursor_does_not_move_native_selection(app):
+    """Arrowing must not change the native selection (that's what would trigger
+    the screen reader's full-row read); sync happens only on demand."""
+    frame = wx.Frame(None)
+    grid = AccessibleGrid(frame, _Model(5), label="Channels",
+                          announce=lambda s: None, cell_cursor=True)
+    _press(grid, wx.WXK_DOWN)
+    _press(grid, wx.WXK_DOWN)
+    assert grid.focused_row() == 2                 # app cursor moved
+    assert grid.control.GetSelectedRow() == wx.NOT_FOUND  # native selection didn't
+    grid.sync_selection_to_cursor()
+    assert grid.control.ItemToRow(grid.control.GetCurrentItem()) == 2
+    frame.Destroy()
+
+
+def test_without_cell_cursor_updown_stays_native(app):
+    """Back-compat: default (no cell_cursor) leaves the row axis native — Up/Down
+    are not consumed, and focused_row is the native current item."""
+    frame = wx.Frame(None)
+    spoken = []
+    grid = AccessibleGrid(frame, _Model(5), label="Channels", announce=spoken.append)
+    grid.focus_row(0)                  # establish a native current row
+    _press(grid, wx.WXK_DOWN)          # not consumed; no row announcement
+    assert spoken == []
+    _press(grid, wx.WXK_RIGHT)         # Left/Right cursor still works
+    assert spoken[-1] == "Row 1, Name"
+    frame.Destroy()
